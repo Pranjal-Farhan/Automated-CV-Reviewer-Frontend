@@ -45,14 +45,78 @@ export function getInitials(name) {
  * Safely parse the AI analysis result.
  * The backend might return it as a JSON string or as an object.
  */
-export function parseAnalysis(result) {
-  if (!result) return null;
-  if (typeof result === "string") {
-    try {
-      return JSON.parse(result);
-    } catch {
-      return { raw: result };
+
+/**
+ * Strip markdown code block wrappers from AI response.
+ * Gemini often returns: ```json\n{...}\n```
+ */
+function stripMarkdownCodeBlock(str) {
+  if (typeof str !== "string") return str;
+
+  let cleaned = str.trim();
+
+  // Remove ```json ... ``` or ```JSON ... ``` or ``` ... ```
+  const codeBlockRegex = /^```(?:json|JSON)?\s*\n?([\s\S]*?)\n?\s*```$/;
+  const match = cleaned.match(codeBlockRegex);
+  if (match) {
+    cleaned = match[1].trim();
+  }
+
+  // Sometimes there's text before/after the code block
+  // Try to extract JSON from anywhere in the string
+  if (!cleaned.startsWith("{") && !cleaned.startsWith("[")) {
+    // Look for JSON object
+    const jsonObjectMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (jsonObjectMatch) {
+      cleaned = jsonObjectMatch[0];
     }
   }
-  return result;
+
+  return cleaned;
+}
+
+/**
+ * Safely parse the AI analysis result.
+ * Handles: JSON string, markdown-wrapped JSON, plain object, or raw text.
+ */
+export function parseAnalysis(result) {
+  if (!result) return null;
+
+  // Already an object — return directly
+  if (typeof result === "object" && !Array.isArray(result)) {
+    return result;
+  }
+
+  if (typeof result === "string") {
+    // Step 1: Strip markdown code blocks
+    const cleaned = stripMarkdownCodeBlock(result);
+
+    // Step 2: Try to parse as JSON
+    try {
+      const parsed = JSON.parse(cleaned);
+      if (typeof parsed === "object") {
+        return parsed;
+      }
+    } catch {
+      // Not valid JSON
+    }
+
+    // Step 3: Try to find and extract JSON from within the text
+    try {
+      const jsonMatch = result.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        if (typeof parsed === "object") {
+          return parsed;
+        }
+      }
+    } catch {
+      // Still not valid JSON
+    }
+
+    // Step 4: Return as raw text
+    return { raw: result };
+  }
+
+  return { raw: String(result) };
 }
